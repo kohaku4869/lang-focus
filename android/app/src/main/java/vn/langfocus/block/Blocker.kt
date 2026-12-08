@@ -8,27 +8,36 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import vn.langfocus.model.Engine
+import vn.langfocus.model.Rules
 import vn.langfocus.model.Store
 
 /** Decides what must be blocked and makes the VPN service match it. */
 object Blocker {
 
-    /** Installed packages that should have no network right now. Also expires sessions and re-arms the alarm. */
-    fun desiredPackages(ctx: Context): Set<String> {
+    /** Website blocking needs a per-VPN HTTP proxy, available from Android 10. */
+    val webSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    /**
+     * What must be blocked right now: installed apps, and websites (empty if unsupported).
+     * Also expires a finished session and re-arms the wake-up alarm.
+     */
+    fun desired(ctx: Context): Rules {
         Store.init(ctx)
         Engine.expireSession(Store.config.value)?.let { Store.replace(it) }
         val config = Store.config.value
         scheduleWake(ctx, Engine.nextTransition(config))
         val pm = ctx.packageManager
-        return Engine.activeRules(config).first
-            .filter { it != ctx.packageName && isInstalled(pm, it) }
-            .toSet()
+        val rules = Engine.activeRules(config)
+        return rules.copy(
+            packages = rules.packages.filter { it != ctx.packageName && isInstalled(pm, it) }.toSet(),
+            domains = if (webSupported) rules.domains else emptySet(),
+        )
     }
 
     /** Start, update or stop blocking. Safe to call from UI, alarms and boot. */
     fun sync(ctx: Context) {
-        val pkgs = desiredPackages(ctx)
-        if (pkgs.isEmpty()) {
+        val rules = desired(ctx)
+        if (rules.packages.isEmpty() && rules.domains.isEmpty()) {
             Store.setStatus { it.copy(needsConsent = false) }
             if (Store.status.value.running) startService(ctx, BlockVpnService.ACTION_STOP)
             return

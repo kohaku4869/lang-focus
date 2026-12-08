@@ -8,11 +8,36 @@ import java.time.ZoneId
 /** A rule refused the change; the message is shown to the user as-is. */
 class LangError(message: String) : Exception(message)
 
+/** What must be blocked right now. */
+data class Rules(val packages: Set<String>, val domains: Set<String>, val reasons: List<String>)
+
 /** Blocking rules. Mirrors desktop/src-tauri/src/engine.rs. */
 object Engine {
     private val zone: ZoneId get() = ZoneId.systemDefault()
 
     fun nowSec(): Long = Instant.now().epochSecond
+
+    private val DOMAIN_RE = Regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$")
+
+    /** "https://www.YouTube.com/watch?v=1" -> "youtube.com". Mirrors the desktop version. */
+    fun normalizeDomain(raw: String): String {
+        var s = raw.trim().lowercase()
+        val scheme = s.indexOf("://")
+        if (scheme >= 0) s = s.substring(scheme + 3)
+        s = s.split('/', '?', '#', ':').first()
+        for (p in listOf("*.", "www.", "m.", "mobile.", "web.")) {
+            if (s.startsWith(p) && s.count { it == '.' } > 1) s = s.removePrefix(p)
+        }
+        s = s.trim('.')
+        if (s.length > 253 || !DOMAIN_RE.matches(s)) throw LangError("Tên miền không hợp lệ: \"$raw\"")
+        return s
+    }
+
+    /** True if [host] is one of [domains] or a subdomain of one. */
+    fun hostBlocked(host: String, domains: Collection<String>): Boolean {
+        val h = host.lowercase().trimEnd('.')
+        return domains.any { h == it || h.endsWith(".$it") }
+    }
 
     fun parseHhmm(v: String): Int {
         val m = Regex("""^(\d{1,2}):(\d{2})$""").matchEntire(v.trim()) ?: throw LangError("Giờ không hợp lệ (cần HH:MM): \"$v\"")
@@ -45,22 +70,24 @@ object Engine {
     fun isLocked(c: Config): Boolean =
         (sessionActive(c) && c.session!!.hard) || c.schedules.any { scheduleFrozen(it) }
 
-    private fun packagesOf(c: Config, names: List<String>) = c.groups.filter { it.name in names }.flatMap { it.packages }
-
-    /** Packages to block right now, and why. */
-    fun activeRules(c: Config): Pair<Set<String>, List<String>> {
+    /** Apps and websites to block right now, and why. */
+    fun activeRules(c: Config): Rules {
         val pkgs = mutableSetOf<String>()
+        val domains = mutableSetOf<String>()
         val reasons = mutableListOf<String>()
+        fun take(names: List<String>) = c.groups.filter { it.name in names }.forEach {
+            pkgs += it.packages; domains += it.domains
+        }
         if (sessionActive(c)) {
-            pkgs += packagesOf(c, c.session!!.groups)
+            take(c.session!!.groups)
             reasons += if (c.session.hard) "Phiên nghiêm ngặt" else "Phiên tập trung"
         }
         val now = LocalDateTime.now()
         for (s in c.schedules.filter { scheduleActive(it, now) }) {
-            pkgs += packagesOf(c, s.groups)
+            take(s.groups)
             reasons += s.name.ifBlank { "Lịch ${s.start}–${s.end}" }
         }
-        return pkgs to reasons
+        return Rules(pkgs, domains, reasons)
     }
 
     /** Next moment the rules may change (session end, any schedule start/end). */
@@ -126,7 +153,7 @@ object Engine {
         val n = name.trim()
         if (n.isEmpty()) throw LangError("Tên nhóm trống.")
         if (c.groups.any { it.name == n }) throw LangError("Nhóm \"$n\" đã tồn tại.")
-        return c.copy(groups = c.groups + Group(n, icon.ifBlank { "shield" }, emptyList()))
+        return c.copy(groups = c.groups + Group(n, icon.ifBlank { "shield" }, emptyList(), emptyList()))
     }
 
     fun removeGroup(c: Config, name: String): Config {
@@ -142,6 +169,18 @@ object Engine {
     fun removePackage(c: Config, group: String, pkg: String): Config {
         requireUnlocked(c)
         return c.copy(groups = c.groups.map { if (it.name == group) it.copy(packages = it.packages - pkg) else it })
+    }
+
+    fun addDomain(c: Config, group: String, raw: String): Config {
+        val d = normalizeDomain(raw)
+        val g = c.groups.firstOrNull { it.name == group } ?: throw LangError("Không có nhóm \"$group\"")
+        if (d in g.domains) throw LangError("$d đã có trong nhóm.")
+        return c.copy(groups = c.groups.map { if (it.name == group) it.copy(domains = it.domains + d) else it })
+    }
+
+    fun removeDomain(c: Config, group: String, domain: String): Config {
+        requireUnlocked(c)
+        return c.copy(groups = c.groups.map { if (it.name == group) it.copy(domains = it.domains - domain) else it })
     }
 
     private fun buildSchedule(c: Config, s: Schedule): Schedule {

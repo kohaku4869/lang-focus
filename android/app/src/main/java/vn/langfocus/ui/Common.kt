@@ -334,3 +334,43 @@ fun Ring(progress: Float, color: Color, modifier: Modifier = Modifier, content: 
         content()
     }
 }
+
+// ------------------------------------------------------------- site icons
+
+/** Site favicons via DuckDuckGo's icon service, cached in memory and on disk. */
+object SiteIcons {
+    private val mem = LruCache<String, ImageBitmap>(100)
+
+    fun load(ctx: Context, domain: String): ImageBitmap? {
+        mem.get(domain)?.let { return it }
+        val file = java.io.File(ctx.cacheDir, "icons/$domain.ico")
+        val bytes = if (file.exists()) file.readBytes() else try {
+            val conn = java.net.URL("https://icons.duckduckgo.com/ip3/$domain.ico").openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 8000; conn.readTimeout = 8000
+            conn.setRequestProperty("User-Agent", "lang-focus")
+            if (conn.responseCode != 200) null else conn.inputStream.use { it.readBytes() }.also {
+                file.parentFile?.mkdirs(); file.writeBytes(it)
+            }
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()?.also { mem.put(domain, it) }
+    }
+}
+
+@Composable
+fun SiteIcon(domain: String, size: Dp = 28.dp) {
+    val ctx = LocalContext.current
+    val bmp by androidx.compose.runtime.produceState<ImageBitmap?>(null, domain) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SiteIcons.load(ctx, domain) }
+    }
+    val b = bmp
+    if (b != null) {
+        Image(b, null, Modifier.size(size).clip(RoundedCornerShape(6.dp)))
+    } else {
+        Box(
+            Modifier.size(size).clip(RoundedCornerShape(6.dp)).background(C.panel2).border(1.dp, C.border, RoundedCornerShape(6.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Text(domain.take(1).uppercase(), color = C.text2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+    }
+}

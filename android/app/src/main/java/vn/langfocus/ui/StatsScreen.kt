@@ -44,8 +44,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.outlined.Autorenew
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
 import vn.langfocus.model.Store
+import vn.langfocus.update.UpdateState
+import vn.langfocus.update.Updater
 import java.time.LocalDate
 
 private fun fmtDuration(secs: Long): String {
@@ -156,14 +163,60 @@ fun StatsScreen() {
             )
         }
 
+        UpdateSection()
+
         Text(
-            if (status.running) "Đang chặn ${status.blockedApps} ứng dụng qua VPN nội bộ." else "Hiện không chặn ứng dụng nào.",
+            if (status.running) "Đang chặn ${status.blockedApps} ứng dụng và ${status.blockedSites} trang web qua VPN nội bộ."
+            else "Hiện không chặn gì.",
             color = C.text3, fontSize = 12.5.sp, modifier = Modifier.padding(top = 12.dp),
         )
         Text(
             "Lưu ý: Android chỉ chạy được một VPN mỗi lúc. Khi bạn bật VPN khác, Lặng tạm ngưng chặn và sẽ nhắc bạn bật lại.",
             color = C.text3, fontSize = 12.5.sp, modifier = Modifier.padding(top = 6.dp, bottom = 24.dp),
         )
+    }
+}
+
+@Composable
+private fun UpdateSection() {
+    val ctx = LocalContext.current
+    val state by Updater.state.collectAsState()
+    var auto by remember { mutableStateOf(Updater.autoUpdate(ctx)) }
+    val current = remember { Updater.currentVersion(ctx) }
+
+    Text("CẬP NHẬT", color = C.text3, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 24.dp, bottom = 10.dp))
+    RowList {
+        ListRow(first = true) {
+            IconTile(Icons.Outlined.SystemUpdate)
+            Column(Modifier.weight(1f)) {
+                Text("Phiên bản $current", color = C.text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                Text(
+                    when (val s = state) {
+                        UpdateState.Idle -> "Bấm để kiểm tra bản mới"
+                        UpdateState.Checking -> "Đang kiểm tra…"
+                        UpdateState.UpToDate -> "Bạn đang dùng bản mới nhất"
+                        is UpdateState.Available -> "Đã có bản ${s.release.version}"
+                        is UpdateState.Downloading -> "Đang tải ${s.release.version}… ${(s.progress * 100).toInt()}%"
+                        UpdateState.Installing -> "Đang cài đặt…"
+                        is UpdateState.Failed -> s.message
+                    },
+                    color = if (state is UpdateState.Failed) C.dangerText else C.text3, fontSize = 12.sp,
+                )
+            }
+            when (val s = state) {
+                is UpdateState.Available -> TextButton(onClick = { Updater.install(ctx, s.release) }) { Text("Cập nhật", color = C.accent) }
+                UpdateState.Checking, is UpdateState.Downloading, UpdateState.Installing -> {}
+                else -> TextButton(onClick = { Updater.check(ctx) }) { Text("Kiểm tra", color = C.accent) }
+            }
+        }
+        ListRow {
+            IconTile(Icons.Outlined.Autorenew)
+            Column(Modifier.weight(1f)) {
+                Text("Tự động cập nhật", color = C.text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                Text("Mỗi ngày kiểm tra GitHub và tự cài bản mới", color = C.text3, fontSize = 12.sp)
+            }
+            LangSwitch(auto) { auto = it; Updater.setAutoUpdate(ctx, it) }
+        }
     }
 }
 

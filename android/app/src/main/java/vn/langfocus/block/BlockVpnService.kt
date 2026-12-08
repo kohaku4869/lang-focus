@@ -2,6 +2,7 @@ package vn.langfocus.block
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
@@ -23,7 +24,9 @@ class BlockVpnService : VpnService() {
     }
 
     private var tun: ParcelFileDescriptor? = null
-    private var current: Set<String> = emptySet()
+    /** Apps currently routed into the VPN, plus the proxy port (rebuild only when these change). */
+    private var current: Pair<Set<String>, Int> = emptySet<String>() to 0
+    private var proxy: WebProxy? = null
     private val handler = Handler(Looper.getMainLooper())
 
     /** While running, re-check every 30 s (session end, schedule boundaries, uninstalled apps). */
@@ -47,11 +50,21 @@ class BlockVpnService : VpnService() {
     }
 
     private fun apply() {
-        val pkgs = Blocker.desiredPackages(this)
-        if (pkgs.isEmpty()) {
+        val rules = Blocker.desired(this)
+        val pkgs = rules.packages
+        // Browsers join the VPN only while websites are blocked; they get the filtering
+        // proxy. A browser that is itself a blocked app stays fully cut off.
+        val browsers = if (rules.domains.isNotEmpty()) Browsers.find(this) - pkgs else emptySet()
+        if (pkgs.isEmpty() && browsers.isEmpty()) {
             shutdown(); stopSelf(); return
         }
-        if (pkgs == current && tun != null) return
+        val web = updateProxy(rules.domains, browsers)
+        val key = (pkgs + browsers) to (web?.port ?: 0)
+        if (key == current && tun != null) {
+            Store.setStatus { it.copy(blockedSites = rules.domains.size) }
+            Notifications.blocking(this, pkgs.size, rules.domains.size, rules.reasons)
+            return
+        }
         val builder = Builder()
             .setSession("Lặng")
             .addAddress("10.111.0.1", 32)
@@ -60,8 +73,11 @@ class BlockVpnService : VpnService() {
             .addRoute("::", 0)
             .addDnsServer("10.111.0.2")
             .setBlocking(true)
+        if (web != null && Blocker.webSupported) {
+            builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", web.port))
+        }
         var added = 0
-        for (p in pkgs) {
+        for (p in pkgs + browsers) {
             try {
                 builder.addAllowedApplication(p); added++
             } catch (_: PackageManager.NameNotFoundException) {
@@ -81,11 +97,25 @@ class BlockVpnService : VpnService() {
         }
         val old = tun
         tun = next
-        current = pkgs
+        current = key
         old?.close()
         drain(next)
-        Store.setStatus { it.copy(running = true, blockedApps = added, needsConsent = false, revoked = false) }
-        Notifications.blocking(this, added, Engine.activeRules(Store.config.value).second)
+        Store.setStatus {
+            it.copy(running = true, blockedApps = pkgs.size, blockedSites = rules.domains.size, needsConsent = false, revoked = false)
+        }
+        Notifications.blocking(this, pkgs.size, rules.domains.size, rules.reasons)
+    }
+
+    /** Start, update or stop the website-filtering proxy. */
+    private fun updateProxy(domains: Set<String>, browsers: Set<String>): WebProxy? {
+        if (domains.isEmpty() || browsers.isEmpty() || !Blocker.webSupported) {
+            proxy?.close(); proxy = null
+            return null
+        }
+        val p = proxy ?: WebProxy(this) { protect(it) }.also { proxy = it }
+        p.blocked = domains
+        p.allowedUids = browsers.mapNotNull { runCatching { packageManager.getPackageUid(it, 0) }.getOrNull() }.toSet()
+        return p
     }
 
     /** Read and discard everything the blocked apps send. */
@@ -104,8 +134,10 @@ class BlockVpnService : VpnService() {
         handler.removeCallbacks(tick)
         tun?.close()
         tun = null
-        current = emptySet()
-        Store.setStatus { it.copy(running = false, blockedApps = 0) }
+        current = emptySet<String>() to 0
+        proxy?.close()
+        proxy = null
+        Store.setStatus { it.copy(running = false, blockedApps = 0, blockedSites = 0) }
         Notifications.cancelBlocking(this)
     }
 

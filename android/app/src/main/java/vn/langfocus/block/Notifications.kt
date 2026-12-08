@@ -14,6 +14,7 @@ object Notifications {
     private const val CH_ALERT = "alert"
     private const val ID_BLOCKING = 1
     private const val ID_ALERT = 2
+    private const val ID_UPDATE = 3
 
     fun createChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -43,10 +44,15 @@ object Notifications {
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
     }
 
-    fun blocking(ctx: Context, apps: Int, reasons: List<String>) = post(
+    fun blocking(ctx: Context, apps: Int, sites: Int, reasons: List<String>) = post(
         ctx, ID_BLOCKING,
         base(ctx, CH_STATUS)
-            .setContentTitle("Đang chặn $apps ứng dụng")
+            .setContentTitle(
+                listOfNotNull(
+                    if (apps > 0) "$apps ứng dụng" else null,
+                    if (sites > 0) "$sites trang web" else null,
+                ).joinToString(" · ", prefix = "Đang chặn ")
+            )
             .setContentText(reasons.joinToString(" · ").ifEmpty { "Lặng" })
             .setOngoing(true)
             .build(),
@@ -71,6 +77,28 @@ object Notifications {
         base(ctx, CH_ALERT)
             .setContentTitle("Lặng không thể tự bật chặn")
             .setContentText("Hãy cho phép Lặng tự khởi động trong cài đặt. Chạm để mở Lặng.")
+            .setAutoCancel(true)
+            .build(),
+    )
+
+    /** The installer needs the user to confirm; tapping opens the system prompt. */
+    fun updateReady(ctx: Context, confirm: Intent) = post(
+        ctx, ID_UPDATE,
+        base(ctx, CH_ALERT)
+            .setContentTitle("Có bản cập nhật Lặng")
+            .setContentText("Chạm để cài đặt.")
+            .setContentIntent(
+                PendingIntent.getActivity(ctx, 1, confirm, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            )
+            .setAutoCancel(true)
+            .build(),
+    )
+
+    fun updateAvailable(ctx: Context, version: String) = post(
+        ctx, ID_UPDATE,
+        base(ctx, CH_ALERT)
+            .setContentTitle("Lặng $version đã có")
+            .setContentText("Mở Lặng → Thống kê để cập nhật.")
             .setAutoCancel(true)
             .build(),
     )

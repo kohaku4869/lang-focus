@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vn.langfocus.block.Blocker
 import vn.langfocus.model.Store
+import vn.langfocus.update.UpdateState
+import vn.langfocus.update.Updater
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,7 +70,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Updater.foreground = true
         Blocker.sync(this)
+        Updater.checkIfStale(this)
+    }
+
+    override fun onPause() {
+        Updater.foreground = false
+        super.onPause()
     }
 }
 
@@ -77,7 +86,7 @@ private data class Dest(val label: String, val icon: ImageVector)
 private val DESTS = listOf(
     Dest("Tập trung", Icons.Outlined.Timer),
     Dest("Lịch", Icons.Outlined.CalendarMonth),
-    Dest("Ứng dụng", Icons.Outlined.Apps),
+    Dest("Chặn", Icons.Outlined.Apps),
     Dest("Thống kê", Icons.Outlined.BarChart),
 )
 
@@ -88,6 +97,7 @@ private fun LangRoot() {
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val status by Store.status.collectAsState()
+    val update by Updater.state.collectAsState()
 
     val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) {
@@ -134,6 +144,9 @@ private fun LangRoot() {
         ) { inner ->
             Column(Modifier.fillMaxSize().padding(inner)) {
                 if (status.needsConsent || status.revoked) ConsentBanner(status.revoked) { actions.requestVpn() }
+                (update as? UpdateState.Available)?.let { u ->
+                    UpdateBanner(u.release.version) { Updater.install(ctx, u.release) }
+                }
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         0 -> FocusScreen()
@@ -144,6 +157,20 @@ private fun LangRoot() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateBanner(version: String, onUpdate: () -> Unit) {
+    Row(
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp)).background(C.accentSoft)
+            .border(1.dp, C.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Đã có Lặng $version", color = C.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = onUpdate) { Text("Cập nhật", color = C.text) }
     }
 }
 

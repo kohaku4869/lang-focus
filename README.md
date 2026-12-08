@@ -4,8 +4,8 @@ Chặn các trang web và ứng dụng gây xao nhãng, giúp bạn thoát khỏ
 
 | | Windows | Android |
 |---|---|---|
-| **Chặn gì** | Trang web, trên mọi trình duyệt | Ứng dụng (bị cắt mạng) |
-| **Cơ chế** | File `hosts` của Windows | VPN nội bộ chỉ áp lên app bị chặn |
+| **Chặn gì** | Trang web, trên mọi trình duyệt | Ứng dụng (bị cắt mạng) và trang web (trong trình duyệt) |
+| **Cơ chế** | File `hosts` của Windows | VPN nội bộ chỉ áp lên app bị chặn và trình duyệt |
 | **Quyền cần** | Administrator | Quyền VPN. **Không** cần Trợ năng (Accessibility) |
 | **Công nghệ** | Rust + Tauri + React | Kotlin + Jetpack Compose |
 | **Mã nguồn** | [`desktop/`](desktop) | [`android/`](android) |
@@ -34,7 +34,26 @@ Các app chặn kiểu Opal thường cần quyền **Trợ năng (Accessibility
 
 - Nó tạo một **VPN nội bộ** chỉ áp lên các app bị chặn (TikTok, Facebook, YouTube…) rồi bỏ hết gói tin của chúng. Các app đó vẫn mở được nhưng không tải được nội dung.
 - App ngân hàng và mọi app khác **hoàn toàn không đi qua VPN** này.
-- Lặng không có quyền Internet, nên không gửi gì ra ngoài.
+
+**Chặn trang web:** khi có trang web cần chặn, các trình duyệt (Chrome, Mi Browser, Edge…) được đưa vào VPN kèm một **proxy chạy ngay trong máy**.
+- Proxy chỉ đọc tên trang. Trang bị chặn thì từ chối, trang khác thì cho qua.
+- Nội dung HTTPS vẫn được mã hoá đầu cuối, Lặng không đọc được.
+- Chặn cả tên miền con.
+- Trình duyệt không tuân theo proxy hệ thống sẽ mất mạng trong lúc chặn.
+- Cần Android 10 trở lên.
+
+**Tự cập nhật:** Lặng kiểm tra GitHub Releases mỗi ngày và khi mở app; có bản mới thì tự tải và cài.
+- Lần đầu cần cho phép "Cài ứng dụng không rõ nguồn" cho Lặng.
+- Từ lần thứ hai, trên Android 12 trở lên, có thể cài thẳng không cần bấm.
+- Android chỉ cài đè khi file được ký cùng khoá, nên không ai giả mạo bản cập nhật được.
+- Tắt được trong **Thống kê → Tự động cập nhật**.
+
+**Lặng dùng mạng cho:**
+- Kiểm tra và tải bản cập nhật từ GitHub.
+- Lấy favicon trang web từ DuckDuckGo.
+- Chuyển tiếp kết nối trình duyệt tới các trang không bị chặn.
+
+Lặng không gửi dữ liệu nào khác ra ngoài.
 
 **Cài đặt:** tải file `.apk` rồi mở để cài. Nếu ROM chặn cài app ngoài (ví dụ "chế độ thuần tuý" trên HyperOS), hãy tắt chế độ đó trong Cài đặt.
 
@@ -48,7 +67,7 @@ Các app chặn kiểu Opal thường cần quyền **Trợ năng (Accessibility
 **Lưu ý:**
 - Android chỉ chạy được **một VPN mỗi lúc**. Khi bạn bật VPN khác, Lặng tạm ngưng chặn và sẽ nhắc bạn bật lại.
 - Với phiên hoặc lịch nghiêm ngặt, nếu bạn ngắt VPN của Lặng trong Cài đặt, nó sẽ tự kết nối lại. Nhưng bật một VPN khác thì vẫn thoát chặn được.
-- Lặng chặn theo **ứng dụng**, không lọc từng trang web trong trình duyệt. Muốn chặn web trên điện thoại, hãy chặn luôn trình duyệt.
+- Với trang HTTPS bị chặn, trình duyệt hiện lỗi của chính nó (vd `ERR_TUNNEL_CONNECTION_FAILED`) thay vì trang thông báo của Lặng.
 
 ## Phát triển
 
@@ -81,10 +100,17 @@ cd android
 
 Ký bản release: tạo `android/keystore.properties` (không commit) gồm `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
 
+Phát hành bản mới:
+1. Tăng `versionCode` và `versionName` trong `android/app/build.gradle.kts`.
+2. Tạo release trên GitHub với tag `android-vX.Y.Z`, đính kèm file `.apk`.
+
+App đã cài sẽ tự nhận bản mới.
+
 ```
 android/app/src/main/java/vn/langfocus/
   model/   Engine.kt (luật chặn, giống desktop/src-tauri/src/engine.rs), Store.kt, Model.kt
-  block/   BlockVpnService.kt (VPN nuốt gói tin), Blocker.kt (đồng bộ + hẹn giờ), Receivers.kt
+  block/   BlockVpnService.kt (VPN nuốt gói tin), WebProxy.kt (proxy lọc web), Blocker.kt (đồng bộ + hẹn giờ)
+  update/  Updater.kt (tự cập nhật từ GitHub Releases, tag android-vX.Y.Z)
   ui/      Màn hình Compose: Tập trung, Lịch, Ứng dụng, Thống kê
 ```
 

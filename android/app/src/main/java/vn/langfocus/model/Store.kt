@@ -11,6 +11,7 @@ import java.io.File
 data class BlockStatus(
     val running: Boolean = false,
     val blockedApps: Int = 0,
+    val blockedSites: Int = 0,
     /** Blocking is needed but the user has not granted the VPN permission yet. */
     val needsConsent: Boolean = false,
     /** Another VPN took over, so blocking is paused until the user turns it back on. */

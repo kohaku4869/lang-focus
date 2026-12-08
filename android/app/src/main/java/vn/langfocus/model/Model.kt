@@ -3,8 +3,13 @@ package vn.langfocus.model
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A named set of apps (package names) that are blocked together. */
-data class Group(val name: String, val icon: String, val packages: List<String>)
+/** A named set of apps (package names) and websites (domains) that are blocked together. */
+data class Group(
+    val name: String,
+    val icon: String,
+    val packages: List<String>,
+    val domains: List<String> = emptyList(),
+)
 
 data class Schedule(
     val name: String,
@@ -41,15 +46,20 @@ data class Config(
                         "com.facebook.katana", "com.facebook.lite", "com.instagram.android",
                         "com.instagram.barcelona", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
                         "com.twitter.android", "com.reddit.frontpage", "com.sina.weibo", "com.xingin.xhs",
-                    )
+                    ),
+                    listOf("facebook.com", "instagram.com", "tiktok.com", "x.com", "twitter.com", "threads.net", "reddit.com"),
                 ),
                 Group(
                     VIDEO, "video", listOf(
                         "com.google.android.youtube", "com.ss.android.ugc.aweme", "tv.danmaku.bili",
                         "com.smile.gifmaker", "com.kuaishou.nebula", "com.netflix.mediaclient", "tv.twitch.android.app",
-                    )
+                    ),
+                    listOf("youtube.com", "netflix.com", "twitch.tv"),
                 ),
-                Group(NEWS, "newspaper", listOf("fr.playsoft.vnexpress", "com.epi", "com.ss.android.article.news")),
+                Group(
+                    NEWS, "newspaper", listOf("fr.playsoft.vnexpress", "com.epi", "com.ss.android.article.news"),
+                    listOf("vnexpress.net", "kenh14.vn", "24h.com.vn", "dantri.com.vn"),
+                ),
             ),
             schedules = listOf(
                 Schedule("Giờ làm việc", false, false, listOf(SOCIAL, VIDEO, NEWS), listOf(0, 1, 2, 3, 4), "08:00", "17:30"),
@@ -72,6 +82,7 @@ private fun JSONArray.ints() = List(length()) { getInt(it) }
 fun Config.toJson(): String = JSONObject().apply {
     put("groups", JSONArray(groups.map { g ->
         JSONObject().put("name", g.name).put("icon", g.icon).put("packages", JSONArray(g.packages))
+            .put("domains", JSONArray(g.domains))
     }))
     put("schedules", JSONArray(schedules.map { s ->
         JSONObject().put("name", s.name).put("enabled", s.enabled).put("strict", s.strict)
@@ -91,7 +102,11 @@ fun configFromJson(text: String): Config {
     val groups = o.getJSONArray("groups").let { a ->
         List(a.length()) {
             val g = a.getJSONObject(it)
-            Group(g.getString("name"), g.optString("icon", "shield"), g.getJSONArray("packages").strings())
+            val name = g.getString("name")
+            // Configs from 0.1.0 had no websites: give the built-in groups their default list.
+            val domains = g.optJSONArray("domains")?.strings()
+                ?: Config.DEFAULT.groups.firstOrNull { d -> d.name == name }?.domains ?: emptyList()
+            Group(name, g.optString("icon", "shield"), g.getJSONArray("packages").strings(), domains)
         }
     }
     val schedules = o.optJSONArray("schedules")?.let { a ->

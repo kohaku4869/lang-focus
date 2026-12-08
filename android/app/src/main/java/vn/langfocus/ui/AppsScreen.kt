@@ -86,7 +86,10 @@ private fun GroupList(groups: List<Group>, locked: Boolean, onOpen: (String) -> 
     var creating by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        ScreenHeader("Ứng dụng bị chặn", "${groups.sumOf { g -> g.packages.count { it in installed } }} ứng dụng trong ${groups.size} nhóm") {
+        ScreenHeader(
+            "Danh sách chặn",
+            "${groups.sumOf { g -> g.packages.count { it in installed } }} ứng dụng · ${groups.sumOf { it.domains.size }} trang web",
+        ) {
             IconButton(onClick = { creating = true }) {
                 Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(C.panel2).border(1.dp, C.borderStrong, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Add, "Nhóm mới", tint = C.text)
@@ -101,7 +104,7 @@ private fun GroupList(groups: List<Group>, locked: Boolean, onOpen: (String) -> 
                     IconTile(groupIcon(g.icon), 36.dp)
                     Column(Modifier.weight(1f)) {
                         Text(g.name, color = C.text, fontWeight = FontWeight.Medium)
-                        Text("${apps.size} ứng dụng", color = C.text3, fontSize = 12.5.sp)
+                        Text("${apps.size} ứng dụng · ${g.domains.size} trang web", color = C.text3, fontSize = 12.5.sp)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) { apps.take(4).forEach { AppIcon(it, 22.dp) } }
                     Icon(Icons.Outlined.ChevronRight, null, tint = C.text3)
@@ -109,7 +112,7 @@ private fun GroupList(groups: List<Group>, locked: Boolean, onOpen: (String) -> 
             }
         }
         Text(
-            "Danh sách có sẵn gồm cả bản quốc tế và bản Trung Quốc của các app phổ biến; chỉ những app đã cài trên máy mới hiện ra.",
+            "Ứng dụng bị chặn sẽ mất mạng. Trang web bị chặn trong các trình duyệt (Chrome, Mi Browser, Edge…). Danh sách có sẵn gồm cả bản quốc tế và bản Trung Quốc của các app phổ biến.",
             color = C.text3, fontSize = 12.5.sp, modifier = Modifier.padding(vertical = 12.dp),
         )
     }
@@ -176,6 +179,7 @@ private fun GroupDetail(group: Group, locked: Boolean, onBack: () -> Unit) {
     val all = remember { Apps.launchable(ctx, refresh = true) }
     val members = all.filter { it.pkg in group.packages }
     var picking by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
@@ -184,7 +188,7 @@ private fun GroupDetail(group: Group, locked: Boolean, onBack: () -> Unit) {
                 IconTile(groupIcon(group.icon), 36.dp)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(group.name, color = C.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${members.size} ứng dụng", color = C.text3, fontSize = 12.5.sp)
+                    Text("${members.size} ứng dụng · ${group.domains.size} trang web", color = C.text3, fontSize = 12.5.sp)
                 }
                 if (!locked) {
                     IconButton(onClick = { if (actions.run("Đã xoá nhóm “${group.name}”") { Engine.removeGroup(it, group.name) }) onBack() }) {
@@ -194,11 +198,12 @@ private fun GroupDetail(group: Group, locked: Boolean, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             if (locked) LockedNote()
+            Label("Ứng dụng", trailing = "${members.size}")
             SecondaryButton("Thêm ứng dụng", Modifier.fillMaxWidth(), Icons.Outlined.Add) { picking = true }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
         }
         if (members.isEmpty()) {
-            item { Text("Nhóm này chưa có ứng dụng nào trên máy.", color = C.text3, modifier = Modifier.padding(vertical = 24.dp)) }
+            item { Text("Nhóm này chưa có ứng dụng nào trên máy.", color = C.text3, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp)) }
         }
         items(members, key = { it.pkg }) { app ->
             Row(
@@ -218,7 +223,45 @@ private fun GroupDetail(group: Group, locked: Boolean, onBack: () -> Unit) {
                 }
             }
         }
-        item { Spacer(Modifier.height(24.dp)) }
+        item {
+            Spacer(Modifier.height(20.dp))
+            Label("Trang web", trailing = "${group.domains.size}")
+            if (!vn.langfocus.block.Blocker.webSupported) {
+                Text("Chặn trang web cần Android 10 trở lên.", color = C.warningText, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    draft, { draft = it }, Modifier.weight(1f), singleLine = true,
+                    placeholder = { Text("vd: youtube.com hoặc dán link", color = C.text3) },
+                    shape = RoundedCornerShape(10.dp), colors = textFieldColors(),
+                )
+                PrimaryButton("Thêm", enabled = draft.isNotBlank()) {
+                    if (actions.run { Engine.addDomain(it, group.name, draft) }) draft = ""
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        items(group.domains, key = { "d:$it" }) { domain ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(10.dp)).background(C.panel)
+                    .border(1.dp, C.border, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SiteIcon(domain)
+                Text(domain, color = C.text, modifier = Modifier.weight(1f).padding(start = 12.dp))
+                if (!locked) {
+                    IconButton(onClick = { actions.run { Engine.removeDomain(it, group.name, domain) } }) {
+                        Icon(Icons.Outlined.Close, "Bỏ chặn $domain", Modifier.size(18.dp), tint = C.text3)
+                    }
+                }
+            }
+        }
+        item {
+            Text(
+                "Chặn cả tên miền con: chặn facebook.com là chặn luôn m.facebook.com, web.facebook.com…",
+                color = C.text3, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),
+            )
+        }
     }
 
     if (picking) {

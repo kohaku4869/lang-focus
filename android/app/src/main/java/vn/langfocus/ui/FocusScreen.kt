@@ -81,11 +81,13 @@ fun FocusScreen() {
     val session = config.session?.takeIf { it.end > now }
     val installed = remember(config.groups) { Apps.launchable(ctx).map { it.pkg }.toSet() }
     fun installedIn(name: String) = groups.firstOrNull { it.name == name }?.packages?.count { it in installed } ?: 0
+    fun sitesIn(name: String) = groups.firstOrNull { it.name == name }?.domains?.size ?: 0
+    fun countLabel(apps: Int, sites: Int) = "$apps ứng dụng · $sites trang web"
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         ScreenHeader(
             "Tập trung",
-            if (session != null) "Các ứng dụng đã chọn đang không có mạng." else "Chặn mạng của các ứng dụng gây xao nhãng.",
+            if (session != null) "Ứng dụng và trang web đã chọn đang bị chặn." else "Chặn ứng dụng và trang web gây xao nhãng.",
         )
 
         Panel(padding = androidx.compose.foundation.layout.PaddingValues(vertical = 24.dp)) {
@@ -107,7 +109,7 @@ fun FocusScreen() {
                     )
                     Text(
                         if (session != null) "${hhmm(session.start)} – ${hhmm(session.end)}"
-                        else "${selected.sumOf { installedIn(it) }} ứng dụng sẽ bị chặn",
+                        else "${countLabel(selected.sumOf { installedIn(it) }, selected.sumOf { sitesIn(it) })} sẽ bị chặn",
                         color = C.text3, fontSize = 12.5.sp,
                     )
                 }
@@ -141,12 +143,12 @@ fun FocusScreen() {
                     ListRow(first = i == 0) {
                         IconTile(groupIcon(g?.icon ?: "shield"))
                         Text(name, color = C.text, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        Text("${installedIn(name)} ứng dụng", color = C.text3, fontSize = 13.sp)
+                        Text(countLabel(installedIn(name), sitesIn(name)), color = C.text3, fontSize = 13.sp)
                     }
                 }
             }
             Text(
-                "Ứng dụng bị chặn vẫn mở được nhưng không tải được nội dung. App ngân hàng và các app khác không bị ảnh hưởng.",
+                "Ứng dụng bị chặn vẫn mở được nhưng không tải được nội dung; trang web bị chặn không mở được trong trình duyệt. App ngân hàng không bị ảnh hưởng.",
                 color = C.text3, fontSize = 12.5.sp, modifier = Modifier.padding(top = 12.dp),
             )
         } else {
@@ -183,7 +185,7 @@ fun FocusScreen() {
                         CheckMark(g.name in selected)
                         IconTile(groupIcon(g.icon))
                         Text(g.name, color = C.text, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        Text("${installedIn(g.name)} ứng dụng", color = C.text3, fontSize = 13.sp)
+                        Text(countLabel(installedIn(g.name), sitesIn(g.name)), color = C.text3, fontSize = 13.sp)
                     }
                 }
             }

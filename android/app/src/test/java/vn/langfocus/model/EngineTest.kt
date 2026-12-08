@@ -59,14 +59,54 @@ class EngineTest {
 
     @Test fun activeRulesCollectPackages() {
         val c = Engine.startSession(Config.DEFAULT, listOf("Video"), 10, false)
-        val (pkgs, reasons) = Engine.activeRules(c)
-        assertTrue("com.google.android.youtube" in pkgs)
-        assertFalse("com.facebook.katana" in pkgs)
-        assertEquals(listOf("Phiên tập trung"), reasons)
+        val r = Engine.activeRules(c)
+        assertTrue("com.google.android.youtube" in r.packages)
+        assertFalse("com.facebook.katana" in r.packages)
+        assertEquals(listOf("Phiên tập trung"), r.reasons)
     }
 
     @Test fun jsonRoundTrip() {
         val c = Engine.startSession(Config.DEFAULT, listOf("Video"), 10, true)
         assertEquals(c, configFromJson(c.toJson()))
+    }
+
+    @Test fun normalizesDomains() {
+        assertEquals("youtube.com", Engine.normalizeDomain("https://www.YouTube.com/watch?v=1"))
+        assertEquals("facebook.com", Engine.normalizeDomain("m.facebook.com"))
+        assertEquals("x.com", Engine.normalizeDomain("x.com"))
+        assertThrows(LangError::class.java) { Engine.normalizeDomain("not a domain") }
+        assertThrows(LangError::class.java) { Engine.normalizeDomain("localhost") }
+    }
+
+    @Test fun matchesSubdomainsOnly() {
+        val d = setOf("facebook.com", "x.com")
+        assertTrue(Engine.hostBlocked("facebook.com", d))
+        assertTrue(Engine.hostBlocked("m.facebook.com", d))
+        assertTrue(Engine.hostBlocked("WEB.Facebook.com.", d))
+        assertFalse(Engine.hostBlocked("notfacebook.com", d))
+        assertFalse(Engine.hostBlocked("x.company.com", d))
+    }
+
+    @Test fun activeRulesIncludeWebsites() {
+        val c = Engine.startSession(Config.DEFAULT, listOf("Video"), 10, false)
+        val r = Engine.activeRules(c)
+        assertTrue("youtube.com" in r.domains)
+        assertFalse("facebook.com" in r.domains)
+    }
+
+    @Test fun addAndRemoveDomain() {
+        val c = Engine.addDomain(Config.DEFAULT, "Video", "https://www.bilibili.com/video/1")
+        assertTrue("bilibili.com" in c.groups.first { it.name == "Video" }.domains)
+        assertThrows(LangError::class.java) { Engine.addDomain(c, "Video", "bilibili.com") }
+        val locked = Engine.startSession(c, listOf("Video"), 10, true)
+        assertThrows(LangError::class.java) { Engine.removeDomain(locked, "Video", "bilibili.com") }
+    }
+
+    @Test fun oldConfigGetsDefaultWebsites() {
+        val old = """{"groups":[{"name":"Video","icon":"video","packages":["com.google.android.youtube"]},
+                      {"name":"Riêng","icon":"shield","packages":[]}],"schedules":[]}"""
+        val c = configFromJson(old)
+        assertTrue("youtube.com" in c.groups[0].domains)
+        assertEquals(emptyList<String>(), c.groups[1].domains)
     }
 }
