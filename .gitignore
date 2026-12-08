@@ -1,22 +1,26 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
-# Virtual environments
-.venv
-
-# Node / Vite
+# Node / Vite (desktop)
 node_modules/
 dist/
-
-# Rust / Tauri
-src-tauri/target/
-src-tauri/gen/
 *.tsbuildinfo
+
+# Rust / Tauri (desktop)
+**/src-tauri/target/
+**/src-tauri/gen/
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+*.apk
+*.aab
+*.keystore
+*.jks
+android/keystore.properties
 
 # Local tooling
 .claude/
+.idea/
+*.iml
