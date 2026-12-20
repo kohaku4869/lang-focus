@@ -18,6 +18,24 @@ fn yes() -> bool {
     true
 }
 
+/// What a session or schedule does: block its groups, or allow only the allow list.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Block,
+    Allow,
+}
+
+/// Apps (exe file names, lowercase) and websites usable in "allow only" mode.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct AllowList {
+    #[serde(default)]
+    pub apps: Vec<String>,
+    #[serde(default)]
+    pub domains: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Schedule {
     #[serde(default)]
@@ -29,6 +47,8 @@ pub struct Schedule {
     /// before this flag existed always behaved this way, hence the default.
     #[serde(default = "yes")]
     pub strict: bool,
+    #[serde(default)]
+    pub mode: Mode,
     pub groups: Vec<String>,
     /// 0 = Monday .. 6 = Sunday
     pub days: Vec<u8>,
@@ -42,6 +62,8 @@ pub struct Session {
     pub start: i64,
     pub end: i64,
     pub hard: bool,
+    #[serde(default)]
+    pub mode: Mode,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -59,6 +81,8 @@ pub struct Config {
     /// Built-in schedules have been offered once (so deleting them is permanent).
     #[serde(default)]
     pub defaults_seeded: bool,
+    #[serde(default)]
+    pub allow: AllowList,
 }
 
 const SOCIAL: &str = "Mạng xã hội";
@@ -79,6 +103,7 @@ fn schedule(name: &str, groups: &[&str], days: &[u8], start: &str, end: &str) ->
         // Ordinary schedules, but off until the user turns them on.
         enabled: false,
         strict: false,
+        mode: Mode::Block,
         groups: groups.iter().map(|s| s.to_string()).collect(),
         days: days.to_vec(),
         start: start.into(),
@@ -116,6 +141,7 @@ impl Default for Config {
             history: BTreeMap::new(),
             sessions_done: 0,
             defaults_seeded: false,
+            allow: AllowList::default(),
         }
     }
 }

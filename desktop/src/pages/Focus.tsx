@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { Lock, Minus, Plus, Square } from "lucide-react";
-import { api, fmtClock } from "../api";
-import { Checkbox, Field, PageHeader, Switch } from "../components";
+import { useContext, useEffect, useState } from "react";
+import { AppWindow, Globe, Lock, Minus, Plus, Square } from "lucide-react";
+import { api, BROWSERS, fmtClock, type Mode } from "../api";
+import { Checkbox, Field, NavContext, PageHeader, Switch } from "../components";
 import { GroupIcon } from "../icons";
 import { useStore } from "../store";
 
@@ -47,6 +47,8 @@ export default function FocusPage() {
   const [minutes, setMinutes] = useState(25);
   const [strict, setStrict] = useState(false);
   const [picked, setPicked] = useState<string[] | null>(null);
+  const [mode, setMode] = useState<Mode>("block");
+  const go = useContext(NavContext);
 
   if (!state) return null;
   const groups = state.groups;
@@ -60,21 +62,35 @@ export default function FocusPage() {
   const remaining = session ? session.end - now : minutes * 60;
   const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
   const tone = session ? (session.hard ? "strict" : "focus") : "idle";
+  const allowing = session?.mode === "allow";
+  const allowCount = `${state.allow.apps.length} ứng dụng · ${state.allow.domains.length} trang web`;
 
   return (
     <div className="page">
       <PageHeader
         title="Tập trung"
-        subtitle={session ? "Phiên đang chạy. Những trang đã chọn bị chặn trên mọi trình duyệt." : "Chặn các trang gây xao nhãng trong một khoảng thời gian."}
+        subtitle={
+          allowing
+            ? "Chỉ dùng được các ứng dụng và trang web trong danh sách cho phép."
+            : session
+              ? "Phiên đang chạy. Những trang đã chọn bị chặn trên mọi trình duyệt."
+              : "Chặn các trang gây xao nhãng, hoặc chỉ cho phép những gì cần cho công việc."
+        }
       />
 
       <div className="focus">
         <section className="panel focus__timer">
           <Ring progress={progress} tone={tone}>
-            <span className="ring__label">{session ? (session.hard ? "Chế độ nghiêm ngặt" : "Đang tập trung") : "Thời lượng"}</span>
+            <span className="ring__label">
+              {session ? (allowing ? "Chỉ cho phép" : session.hard ? "Chế độ nghiêm ngặt" : "Đang tập trung") : "Thời lượng"}
+            </span>
             <span className="ring__time">{fmtClock(remaining)}</span>
             <span className="ring__sub">
-              {session ? `${clock(session.start)} – ${clock(session.end)}` : `${uniqueDomains(groups, selected)} trang sẽ bị chặn`}
+              {session
+                ? `${clock(session.start)} – ${clock(session.end)}`
+                : mode === "allow"
+                  ? allowCount
+                  : `${uniqueDomains(groups, selected)} trang sẽ bị chặn`}
             </span>
           </Ring>
 
@@ -97,7 +113,16 @@ export default function FocusPage() {
         </section>
 
         <section className="panel focus__form">
-          {session ? (
+          {session && allowing ? (
+            <>
+              <Field label="Đang cho phép">
+                <AllowSummary apps={state.allow.apps} domains={state.allow.domains} />
+              </Field>
+              <p className="note">
+                Chuyển sang ứng dụng khác sẽ bị thu nhỏ và đưa về ứng dụng được phép. Trình duyệt cần có tiện ích Lặng để dùng được.
+              </p>
+            </>
+          ) : session ? (
             <>
               <Field label="Đang chặn">
                 <div className="list-rows">
@@ -121,6 +146,17 @@ export default function FocusPage() {
             </>
           ) : (
             <>
+              <Field label="Chế độ">
+                <div className="segmented">
+                  <button className={mode === "block" ? "is-selected" : ""} onClick={() => setMode("block")}>
+                    Chặn danh sách
+                  </button>
+                  <button className={mode === "allow" ? "is-selected" : ""} onClick={() => setMode("allow")}>
+                    Chỉ cho phép
+                  </button>
+                </div>
+              </Field>
+
               <Field label="Thời lượng">
                 <div className="duration">
                   <div className="segmented">
@@ -142,6 +178,18 @@ export default function FocusPage() {
                 </div>
               </Field>
 
+              {mode === "allow" ? (
+                <Field label="Danh sách cho phép" hint={allowCount}>
+                  {state.allow.apps.length ? (
+                    <AllowSummary apps={state.allow.apps} domains={state.allow.domains} />
+                  ) : (
+                    <div className="empty-inline text-3">Chưa có ứng dụng nào được cho phép.</div>
+                  )}
+                  <button className="btn btn--secondary" onClick={() => go("allow")}>
+                    Chỉnh danh sách cho phép
+                  </button>
+                </Field>
+              ) : (
               <Field label="Nhóm cần chặn" hint={`${selected.length}/${groups.length}`}>
                 <div className="list-rows">
                   {groups.map((g) => (
@@ -156,6 +204,7 @@ export default function FocusPage() {
                   ))}
                 </div>
               </Field>
+              )}
 
               <div className="option">
                 <div className="option__text">
@@ -167,9 +216,12 @@ export default function FocusPage() {
 
               <button
                 className="btn btn--primary btn--block"
-                disabled={selected.length === 0}
+                disabled={mode === "allow" ? state.allow.apps.length === 0 : selected.length === 0}
                 onClick={() =>
-                  run(() => api.startSession(selected, minutes, strict), strict ? "Đã bắt đầu phiên nghiêm ngặt" : "Đã bắt đầu phiên tập trung")
+                  run(
+                    () => api.startSession(selected, minutes, strict, mode),
+                    mode === "allow" ? "Đã bật chế độ chỉ cho phép" : strict ? "Đã bắt đầu phiên nghiêm ngặt" : "Đã bắt đầu phiên tập trung",
+                  )
                 }
               >
                 Bắt đầu {minutes} phút
@@ -178,6 +230,32 @@ export default function FocusPage() {
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+/** Compact list of what "allow only" mode lets through. */
+export function AllowSummary({ apps, domains }: { apps: string[]; domains: string[] }) {
+  return (
+    <div className="list-rows">
+      {apps.map((exe) => (
+        <div key={exe} className="row">
+          <span className="row__icon">
+            <AppWindow size={15} strokeWidth={1.75} />
+          </span>
+          <span className="row__title">{BROWSERS[exe]?.label ?? exe}</span>
+          <span className="text-3">{BROWSERS[exe] ? "trình duyệt" : "ứng dụng"}</span>
+        </div>
+      ))}
+      {domains.length > 0 && (
+        <div className="row">
+          <span className="row__icon">
+            <Globe size={15} strokeWidth={1.75} />
+          </span>
+          <span className="row__title">{domains.join(", ")}</span>
+          <span className="text-3">{domains.length} trang</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,8 +1,10 @@
 // Hide the console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bridge;
 mod config;
 mod engine;
+mod guard;
 mod hosts;
 mod system;
 
@@ -11,7 +13,7 @@ mod system;
 use tauri_plugin_single_instance as _;
 
 use chrono::{Duration as ChronoDuration, Local};
-use config::{Config, Group, Session};
+use config::{AllowList, Config, Group, Mode, Session};
 use engine::Res;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -38,8 +40,21 @@ impl AppState {
         if engine::expire_session(&mut cfg, engine::now_ts()) {
             let _ = config::save(&cfg);
         }
-        let (domains, _) = engine::active_rules(&cfg, &Local::now());
+        let now = Local::now();
+        let (domains, _) = engine::active_rules(&cfg, &now);
+        guard::set_rules(guard::Rules {
+            active: engine::allow_mode(&cfg, &now),
+            apps: cfg.allow.apps.iter().cloned().collect(),
+            domains: cfg.allow.domains.clone(),
+            strict: engine::is_locked(&cfg, &now),
+        });
         drop(cfg);
+        #[cfg(windows)]
+        if guard::current_rules().active {
+            // Catch a window that was already in front when the mode started,
+            // or a browser whose extension stopped reporting.
+            guard::check_foreground();
+        }
         *self.last_error.lock().unwrap() = hosts::apply(&domains).err().map(|e| {
             if e.kind() == std::io::ErrorKind::PermissionDenied {
                 "Không ghi được file hosts — hãy chạy Lặng với quyền Administrator.".to_string()
@@ -71,6 +86,7 @@ struct ScheduleView {
     name: String,
     enabled: bool,
     strict: bool,
+    mode: Mode,
     /// Strict and running: cannot be edited, disabled or deleted right now.
     frozen: bool,
     groups: Vec<String>,
@@ -102,6 +118,17 @@ struct View {
     last_error: Option<String>,
     week: Vec<DayStat>,
     sessions_done: u32,
+    allow: AllowList,
+    allow_active: bool,
+    /// Browser family -> seconds since its extension last reported.
+    browsers: Vec<BrowserSeen>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserSeen {
+    family: String,
+    seconds_ago: u64,
 }
 
 #[tauri::command]
@@ -132,6 +159,7 @@ fn get_state(state: St) -> View {
                 name: s.name.clone(),
                 enabled: s.enabled,
                 strict: s.strict,
+                mode: s.mode,
                 frozen: engine::schedule_frozen(s, &now),
                 groups: s.groups.clone(),
                 days: s.days.clone(),
@@ -149,14 +177,20 @@ fn get_state(state: St) -> View {
         last_error: state.last_error.lock().unwrap().clone(),
         week,
         sessions_done: cfg.sessions_done,
+        allow: cfg.allow.clone(),
+        allow_active: engine::allow_mode(&cfg, &now),
+        browsers: guard::heartbeats()
+            .into_iter()
+            .map(|(family, seconds_ago)| BrowserSeen { family, seconds_ago })
+            .collect(),
     }
 }
 
 // ------------------------------------------------------------------ commands
 
 #[tauri::command]
-fn start_session(state: St, groups: Vec<String>, minutes: f64, hard: bool) -> Res<()> {
-    state.mutate(|c| engine::start_session(c, groups, minutes, hard))
+fn start_session(state: St, groups: Vec<String>, minutes: f64, hard: bool, mode: Option<Mode>) -> Res<()> {
+    state.mutate(|c| engine::start_session(c, groups, minutes, hard, mode.unwrap_or_default()))
 }
 
 #[tauri::command]
@@ -207,6 +241,55 @@ fn set_schedule_enabled(state: St, index: usize, enabled: bool) -> Res<()> {
 #[tauri::command]
 fn remove_schedule(state: St, index: usize) -> Res<()> {
     state.mutate(|c| engine::remove_schedule(c, index))
+}
+
+#[tauri::command]
+fn add_allowed_app(state: St, exe: String) -> Res<String> {
+    state.mutate(|c| engine::add_allowed_app(c, &exe))
+}
+
+#[tauri::command]
+fn remove_allowed_app(state: St, exe: String) -> Res<()> {
+    state.mutate(|c| engine::remove_allowed_app(c, &exe))
+}
+
+#[tauri::command]
+fn add_allowed_domain(state: St, domain: String) -> Res<String> {
+    state.mutate(|c| engine::add_allowed_domain(c, &domain))
+}
+
+#[tauri::command]
+fn remove_allowed_domain(state: St, domain: String) -> Res<()> {
+    state.mutate(|c| engine::remove_allowed_domain(c, &domain))
+}
+
+#[derive(Serialize)]
+struct OpenWindow {
+    exe: String,
+    title: String,
+}
+
+/// Programs with a visible window right now, to pick from when building the allow list.
+#[tauri::command]
+fn list_windows() -> Vec<OpenWindow> {
+    #[cfg(windows)]
+    return guard::open_windows().into_iter().map(|(exe, title)| OpenWindow { exe, title }).collect();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+/// Show the browser extension's folder in Explorer (for "Load unpacked").
+#[tauri::command]
+fn open_extension_folder(app: AppHandle) -> Res<String> {
+    let bundled = app.path().resource_dir().map(|d| d.join("extension")).ok().filter(|p| p.exists());
+    let dir = bundled
+        .or_else(|| Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("extension")))
+        .filter(|p| p.exists())
+        .ok_or("Không tìm thấy thư mục tiện ích.")?;
+    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    let shown = dir.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    std::process::Command::new("explorer").arg(&shown).spawn().map_err(|e| e.to_string())?;
+    Ok(shown)
 }
 
 #[tauri::command]
@@ -266,6 +349,7 @@ fn main() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
 
     let app = builder
+        .plugin(tauri_plugin_notification::init())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -281,8 +365,17 @@ fn main() {
             update_schedule,
             set_schedule_enabled,
             set_autostart,
+            add_allowed_app,
+            remove_allowed_app,
+            add_allowed_domain,
+            remove_allowed_domain,
+            list_windows,
+            open_extension_folder,
         ])
         .setup(move |app| {
+            #[cfg(windows)]
+            guard::start(app.handle().clone());
+            bridge::start();
             let menu = MenuBuilder::new(app).text("open", "Mở Lặng").separator().text("quit", "Thoát").build()?;
             TrayIconBuilder::with_id("lang")
                 .icon(app.default_window_icon().unwrap().clone())

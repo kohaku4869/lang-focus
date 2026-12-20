@@ -1183,3 +1183,57 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   height: 20px;
   border-radius: 4px;
 }
+
+/* ------------------------------------------------------------ allow list */
+
+.allow-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.allow-col {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.allow-col .note {
+  margin: 0;
+}
+.allow-col__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.allow-col .add-row .btn--secondary {
+  width: 100%;
+}
+.chip--allow {
+  color: #8fa0f5;
+  background: var(--accent-soft);
+  border-color: rgba(91, 110, 225, 0.35);
+}
+.steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.small {
+  font-size: 12px;
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 380px;
+}
+.domain-row .small {
+  margin-right: 4px;
+}
+@media (max-width: 960px) {
+  .allow-grid {
+    grid-template-columns: 1fr;
+  }
+}

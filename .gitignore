@@ -5,6 +5,7 @@ dist/
 
 # Rust / Tauri (desktop)
 **/src-tauri/target/
+**/src-tauri/target-dist/
 **/src-tauri/gen/
 
 # Android / Gradle

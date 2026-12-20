@@ -26,6 +26,10 @@ Vào mục [Releases](../../releases):
 - Bật **Thống kê → Khởi động cùng Windows** để app tự chạy ngầm khi đăng nhập, không phải bấm UAC.
 - Bấm **X** chỉ ẩn cửa sổ, app vẫn chạy ở khay hệ thống. Muốn tắt hẳn: chuột phải icon ở khay → **Thoát**.
 - Cứ 3 giây app kiểm tra lại file `hosts` và tự phục hồi nếu bị sửa tay.
+- **Chế độ "Chỉ cho phép" (thử nghiệm):** trong phiên hoặc lịch ở chế độ này, chỉ dùng được các ứng dụng và trang web trong **Danh sách cho phép**.
+  - App khác bị thu nhỏ, và bạn được đưa về app được phép gần nhất.
+  - Tab trình duyệt được giới hạn bằng tiện ích trong thư mục `desktop/extension`, hỗ trợ Chrome, Edge, Cốc Cốc, Brave. Cài bằng "Tải tiện ích đã giải nén".
+  - Trình duyệt chưa có tiện ích bị coi là không được phép.
 - Favicon trong danh sách chặn được lấy qua dịch vụ icon của DuckDuckGo. Đây là lúc duy nhất bản Windows gửi dữ liệu (tên miền) ra ngoài.
 
 ## Android

@@ -12,7 +12,15 @@ export interface Group {
   domains: string[];
 }
 
+export type Mode = "block" | "allow";
+
+export interface AllowList {
+  apps: string[];
+  domains: string[];
+}
+
 export interface ScheduleInput {
+  mode: Mode;
   name: string;
   groups: string[];
   days: number[];
@@ -22,6 +30,7 @@ export interface ScheduleInput {
 }
 
 export interface Schedule {
+  mode: Mode;
   name: string;
   enabled: boolean;
   strict: boolean;
@@ -39,6 +48,7 @@ export interface Session {
   start: number;
   end: number;
   hard: boolean;
+  mode: Mode;
 }
 
 export interface AppState {
@@ -54,12 +64,16 @@ export interface AppState {
   lastError: string | null;
   week: { date: string; secs: number }[];
   sessionsDone: number;
+  allow: AllowList;
+  allowActive: boolean;
+  /** Browser family -> seconds since its extension last reported. */
+  browsers: { family: string; secondsAgo: number }[];
 }
 
 export const api = {
   state: () => invoke<AppState>("get_state"),
-  startSession: (groups: string[], minutes: number, hard: boolean) =>
-    invoke<void>("start_session", { groups, minutes, hard }),
+  startSession: (groups: string[], minutes: number, hard: boolean, mode: Mode = "block") =>
+    invoke<void>("start_session", { groups, minutes, hard, mode }),
   extendSession: (minutes: number) => invoke<void>("extend_session", { minutes }),
   stopSession: () => invoke<void>("stop_session"),
   addGroup: (name: string, icon: string) => invoke<void>("add_group", { name, icon }),
@@ -71,6 +85,23 @@ export const api = {
   setScheduleEnabled: (index: number, enabled: boolean) => invoke<void>("set_schedule_enabled", { index, enabled }),
   removeSchedule: (index: number) => invoke<void>("remove_schedule", { index }),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
+  addAllowedApp: (exe: string) => invoke<string>("add_allowed_app", { exe }),
+  removeAllowedApp: (exe: string) => invoke<void>("remove_allowed_app", { exe }),
+  addAllowedDomain: (domain: string) => invoke<string>("add_allowed_domain", { domain }),
+  removeAllowedDomain: (domain: string) => invoke<void>("remove_allowed_domain", { domain }),
+  listWindows: () => invoke<{ exe: string; title: string }[]>("list_windows"),
+  openExtensionFolder: () => invoke<string>("open_extension_folder"),
+};
+
+/** Browsers the companion extension supports, keyed by exe name. */
+export const BROWSERS: Record<string, { family: string; label: string }> = {
+  "chrome.exe": { family: "chrome", label: "Google Chrome" },
+  "msedge.exe": { family: "edge", label: "Microsoft Edge" },
+  "browser.exe": { family: "coccoc", label: "Cốc Cốc" },
+  "brave.exe": { family: "brave", label: "Brave" },
+  "opera.exe": { family: "opera", label: "Opera" },
+  "vivaldi.exe": { family: "vivaldi", label: "Vivaldi" },
+  "firefox.exe": { family: "firefox", label: "Firefox (chưa hỗ trợ)" },
 };
 
 export const DAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];

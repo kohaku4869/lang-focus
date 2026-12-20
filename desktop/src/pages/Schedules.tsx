@@ -14,7 +14,7 @@ function durationLabel(start: string, end: string) {
   return m ? `${h} giờ ${m} phút` : `${h} giờ`;
 }
 
-const EMPTY: ScheduleInput = { name: "", groups: [], days: [0, 1, 2, 3, 4], start: "08:00", end: "17:30", strict: false };
+const EMPTY: ScheduleInput = { mode: "block", name: "", groups: [], days: [0, 1, 2, 3, 4], start: "08:00", end: "17:30", strict: false };
 
 export default function SchedulesPage() {
   const { state, run } = useStore();
@@ -33,7 +33,7 @@ export default function SchedulesPage() {
     setEditing(-1);
   };
   const openEdit = (i: number, s: Schedule) => {
-    setForm({ name: s.name, groups: [...s.groups], days: [...s.days], start: s.start, end: s.end, strict: s.strict });
+    setForm({ mode: s.mode, name: s.name, groups: [...s.groups], days: [...s.days], start: s.start, end: s.end, strict: s.strict });
     setEditing(i);
   };
   const save = async () => {
@@ -112,6 +112,11 @@ export default function SchedulesPage() {
               </div>
               <span className="text-2">{describeDays(s.days)}</span>
               <div className="group-icons">
+                {s.mode === "allow" && (
+                  <span className="chip chip--allow" title="Chỉ dùng được các ứng dụng và trang web trong danh sách cho phép">
+                    Chỉ cho phép
+                  </span>
+                )}
                 {s.groups.map((g) => {
                   const grp = state.groups.find((x) => x.name === g);
                   return (
@@ -167,12 +172,27 @@ export default function SchedulesPage() {
             <button className="btn btn--secondary" onClick={() => setEditing(null)}>
               Huỷ
             </button>
-            <button className="btn btn--primary" onClick={save} disabled={form.groups.length === 0 || form.days.length === 0}>
+            <button
+              className="btn btn--primary"
+              onClick={save}
+              disabled={(form.mode === "block" && form.groups.length === 0) || form.days.length === 0}
+            >
               {editing === -1 ? "Tạo lịch" : "Lưu"}
             </button>
           </>
         }
       >
+        <Field label="Chế độ">
+          <div className="segmented">
+            <button className={form.mode === "block" ? "is-selected" : ""} onClick={() => set("mode", "block")}>
+              Chặn danh sách
+            </button>
+            <button className={form.mode === "allow" ? "is-selected" : ""} onClick={() => set("mode", "allow")}>
+              Chỉ cho phép
+            </button>
+          </div>
+        </Field>
+
         <Field label="Tên lịch">
           <input className="input" placeholder="Ví dụ: Giờ làm việc" value={form.name} onChange={(e) => set("name", e.target.value)} />
         </Field>
@@ -196,6 +216,12 @@ export default function SchedulesPage() {
           </div>
         </Field>
 
+        {form.mode === "allow" ? (
+          <p className="note">
+            Trong khung giờ này chỉ dùng được {state.allow.apps.length} ứng dụng và {state.allow.domains.length} trang web trong{" "}
+            <strong>Danh sách cho phép</strong>.
+          </p>
+        ) : (
         <Field label="Nhóm cần chặn">
           <div className="list-rows">
             {state.groups.map((g) => (
@@ -210,6 +236,7 @@ export default function SchedulesPage() {
             ))}
           </div>
         </Field>
+        )}
 
         <div className="option option--boxed">
           <div className="option__text">

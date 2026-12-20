@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Lặng – Chỉ cho phép",
+  "short_name": "Lặng",
+  "version": "0.2.0",
+  "description": "Khi Lặng bật chế độ \"Chỉ cho phép\", chỉ mở được các trang web trong danh sách cho phép.",
+  "icons": {
+    "128": "icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "declarativeNetRequest",
+    "tabs",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "blocked.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

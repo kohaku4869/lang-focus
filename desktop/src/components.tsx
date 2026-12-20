@@ -1,10 +1,13 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { BarChart3, CalendarClock, Check, CheckCircle2, Minus, ShieldBan, Timer, X, XCircle } from "lucide-react";
+import { BarChart3, ListChecks, CalendarClock, Check, CheckCircle2, Minus, ShieldBan, Timer, X, XCircle } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useState, type ReactNode } from "react";
+import { createContext, useState, type ReactNode } from "react";
 import { useStore } from "./store";
 
-export type Tab = "focus" | "schedules" | "blocklist" | "stats";
+export type Tab = "focus" | "schedules" | "blocklist" | "allow" | "stats";
+
+/** Lets a page switch to another sidebar tab. */
+export const NavContext = createContext<(t: Tab) => void>(() => {});
 
 /* ------------------------------------------------------------- titlebar */
 
@@ -35,6 +38,7 @@ const NAV: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "focus", label: "Tập trung", icon: <Timer size={16} strokeWidth={1.75} /> },
   { id: "schedules", label: "Lịch chặn", icon: <CalendarClock size={16} strokeWidth={1.75} /> },
   { id: "blocklist", label: "Danh sách chặn", icon: <ShieldBan size={16} strokeWidth={1.75} /> },
+  { id: "allow", label: "Danh sách cho phép", icon: <ListChecks size={16} strokeWidth={1.75} /> },
   { id: "stats", label: "Thống kê", icon: <BarChart3 size={16} strokeWidth={1.75} /> },
 ];
 

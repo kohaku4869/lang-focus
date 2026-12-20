@@ -17,15 +17,16 @@ const groups: Group[] = [
   { name: "Tin tức", icon: "newspaper", domains: ["vnexpress.net", "kenh14.vn", "24h.com.vn", "dantri.com.vn"] },
 ];
 
-let schedules = [
-  { name: "Giờ làm việc", enabled: true, strict: false, groups: ["Mạng xã hội", "Video", "Tin tức"], days: [0, 1, 2, 3, 4], start: "08:00", end: "17:30" },
-  { name: "Giờ ngủ", enabled: false, strict: true, groups: ["Mạng xã hội", "Video", "Tin tức"], days: [0, 1, 2, 3, 4, 5, 6], start: "23:00", end: "06:30" },
-  { name: "Buổi sáng không mạng xã hội", enabled: false, strict: false, groups: ["Mạng xã hội", "Video"], days: [0, 1, 2, 3, 4, 5, 6], start: "06:30", end: "08:00" },
-  { name: "Buổi tối học tập", enabled: false, strict: false, groups: ["Mạng xã hội", "Video"], days: [0, 1, 2, 3, 4], start: "20:00", end: "22:00" },
+let schedules: { name: string; mode: "block" | "allow"; enabled: boolean; strict: boolean; groups: string[]; days: number[]; start: string; end: string }[] = [
+  { name: "Giờ làm việc", mode: "block" as const, enabled: true, strict: false, groups: ["Mạng xã hội", "Video", "Tin tức"], days: [0, 1, 2, 3, 4], start: "08:00", end: "17:30" },
+  { name: "Giờ ngủ", mode: "block" as const, enabled: false, strict: true, groups: ["Mạng xã hội", "Video", "Tin tức"], days: [0, 1, 2, 3, 4, 5, 6], start: "23:00", end: "06:30" },
+  { name: "Buổi sáng không mạng xã hội", mode: "block" as const, enabled: false, strict: false, groups: ["Mạng xã hội", "Video"], days: [0, 1, 2, 3, 4, 5, 6], start: "06:30", end: "08:00" },
+  { name: "Buổi tối học tập", mode: "allow" as const, enabled: false, strict: false, groups: ["Mạng xã hội", "Video"], days: [0, 1, 2, 3, 4], start: "20:00", end: "22:00" },
 ];
 
 let session: AppState["session"] = null;
 let autostart = true;
+const allow = { apps: ["code.exe", "chrome.exe", "notion.exe"], domains: ["github.com", "docs.python.org", "notion.so"] };
 
 function scheduleActive(s: { enabled: boolean; days: number[]; start: string; end: string }) {
   if (!s.enabled) return false;
@@ -57,6 +58,9 @@ function state(): AppState {
     lastError: null,
     week: [5400, 0, 7200, 3000, 9000, 4800, 1500].map((secs, i) => ({ date: day(6 - i), secs })),
     sessionsDone: 12,
+    allow,
+    allowActive: live?.mode === "allow",
+    browsers: [{ family: "chrome", secondsAgo: 12 }],
   };
 }
 
@@ -67,8 +71,31 @@ export async function mockInvoke<T>(cmd: string, a: Args = {}): Promise<T> {
     case "get_state":
       break;
     case "start_session":
-      session = { groups: a.groups, start: now(), end: now() + a.minutes * 60, hard: a.hard };
+      session = { groups: a.groups, start: now(), end: now() + a.minutes * 60, hard: a.hard, mode: a.mode ?? "block" };
       break;
+    case "add_allowed_app": {
+      const exe = String(a.exe).toLowerCase().split(/[\\/]/).pop()!.replace(/(\.exe)?$/, ".exe");
+      if (!allow.apps.includes(exe)) allow.apps.push(exe);
+      return exe as T;
+    }
+    case "remove_allowed_app":
+      allow.apps = allow.apps.filter((x) => x !== a.exe);
+      break;
+    case "add_allowed_domain":
+      allow.domains.push(String(a.domain).replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0]);
+      break;
+    case "remove_allowed_domain":
+      allow.domains = allow.domains.filter((x) => x !== a.domain);
+      break;
+    case "list_windows":
+      return [
+        { exe: "code.exe", title: "main.rs — lang-focus — Visual Studio Code" },
+        { exe: "chrome.exe", title: "GitHub — Google Chrome" },
+        { exe: "discord.exe", title: "Discord" },
+        { exe: "spotify.exe", title: "Spotify Premium" },
+      ] as T;
+    case "open_extension_folder":
+      return "D:\\lap_trinh\\python\\opal\\desktop\\extension" as T;
     case "extend_session":
       if (session) session.end += a.minutes * 60;
       break;

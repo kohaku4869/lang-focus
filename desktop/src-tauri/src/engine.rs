@@ -1,6 +1,6 @@
 //! Blocking rules: what should be blocked right now, and all mutations of the config.
 
-use crate::config::{Config, Group, Schedule, Session};
+use crate::config::{Config, Group, Mode, Schedule, Session};
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -81,20 +81,35 @@ fn group_domains(cfg: &Config, names: &[String], out: &mut BTreeSet<String>) {
     }
 }
 
-/// (domains to block, human-readable reasons)
+/// (domains to block via hosts, human-readable reasons). "Allow only" sessions and
+/// schedules contribute a reason but no domains: they are enforced by the guard.
 pub fn active_rules(cfg: &Config, now: &DateTime<Local>) -> (BTreeSet<String>, Vec<String>) {
     let mut domains = BTreeSet::new();
     let mut reasons = Vec::new();
     if session_active(cfg, now.timestamp()) {
         let s = cfg.session.as_ref().unwrap();
-        group_domains(cfg, &s.groups, &mut domains);
-        reasons.push(if s.hard { "Deep Focus".into() } else { "Phiên tập trung".into() });
+        if s.mode == Mode::Block {
+            group_domains(cfg, &s.groups, &mut domains);
+        }
+        reasons.push(match (s.mode, s.hard) {
+            (Mode::Allow, _) => "Chỉ cho phép".into(),
+            (Mode::Block, true) => "Phiên nghiêm ngặt".into(),
+            (Mode::Block, false) => "Phiên tập trung".into(),
+        });
     }
     for s in cfg.schedules.iter().filter(|s| schedule_active(s, now)) {
-        group_domains(cfg, &s.groups, &mut domains);
+        if s.mode == Mode::Block {
+            group_domains(cfg, &s.groups, &mut domains);
+        }
         reasons.push(if s.name.is_empty() { format!("Lịch {}–{}", s.start, s.end) } else { s.name.clone() });
     }
     (domains, reasons)
+}
+
+/// True while a session or schedule in "allow only" mode is running.
+pub fn allow_mode(cfg: &Config, now: &DateTime<Local>) -> bool {
+    let session = session_active(cfg, now.timestamp()) && cfg.session.as_ref().is_some_and(|s| s.mode == Mode::Allow);
+    session || cfg.schedules.iter().any(|s| s.mode == Mode::Allow && schedule_active(s, now))
 }
 
 /// While a strict session or a strict schedule runs, nothing may be loosened.
@@ -139,9 +154,13 @@ pub fn expire_session(cfg: &mut Config, now: i64) -> bool {
 
 // ------------------------------------------------------------------ mutations
 
-pub fn start_session(cfg: &mut Config, groups: Vec<String>, minutes: f64, hard: bool) -> Res<()> {
-    if groups.is_empty() {
-        return Err("Hãy chọn ít nhất một nhóm để chặn.".into());
+pub fn start_session(cfg: &mut Config, groups: Vec<String>, minutes: f64, hard: bool, mode: Mode) -> Res<()> {
+    match mode {
+        Mode::Block if groups.is_empty() => return Err("Hãy chọn ít nhất một nhóm để chặn.".into()),
+        Mode::Allow if cfg.allow.apps.is_empty() => {
+            return Err("Danh sách cho phép chưa có ứng dụng nào.".into())
+        }
+        _ => {}
     }
     if !(minutes > 0.0 && minutes <= 24.0 * 60.0) {
         return Err("Thời lượng phải từ 1 phút đến 24 giờ.".into());
@@ -153,7 +172,8 @@ pub fn start_session(cfg: &mut Config, groups: Vec<String>, minutes: f64, hard: 
     if let Some(g) = groups.iter().find(|g| !cfg.groups.iter().any(|x| &&x.name == g)) {
         return Err(format!("Không có nhóm \"{g}\""));
     }
-    cfg.session = Some(Session { groups, start: now, end: now + (minutes * 60.0) as i64, hard });
+    let groups = if mode == Mode::Allow { vec![] } else { groups };
+    cfg.session = Some(Session { groups, start: now, end: now + (minutes * 60.0) as i64, hard, mode });
     Ok(())
 }
 
@@ -169,7 +189,7 @@ pub fn stop_session(cfg: &mut Config) -> Res<()> {
     let now = now_ts();
     if let Some(s) = cfg.session.clone() {
         if now < s.end && s.hard {
-            return Err("Deep Focus không thể dừng sớm. Cố lên! 💪".into());
+            return Err("Phiên nghiêm ngặt không thể dừng sớm.".into());
         }
         credit_focus(cfg, s.start, now.min(s.end));
     }
@@ -231,12 +251,16 @@ pub struct ScheduleInput {
     pub start: String,
     pub end: String,
     pub strict: bool,
+    #[serde(default)]
+    pub mode: Mode,
 }
 
 fn build_schedule(cfg: &Config, input: ScheduleInput, enabled: bool) -> Res<Schedule> {
-    let ScheduleInput { name, mut groups, mut days, start, end, strict } = input;
+    let ScheduleInput { name, mut groups, mut days, start, end, strict, mode } = input;
     groups.retain(|g| cfg.groups.iter().any(|x| &x.name == g));
-    if groups.is_empty() {
+    if mode == Mode::Allow {
+        groups.clear();
+    } else if groups.is_empty() {
         return Err("Hãy chọn ít nhất một nhóm.".into());
     }
     days.retain(|d| *d < 7);
@@ -251,7 +275,7 @@ fn build_schedule(cfg: &Config, input: ScheduleInput, enabled: bool) -> Res<Sche
         "" => format!("Lịch {start}–{end}"),
         n => n.to_string(),
     };
-    Ok(Schedule { name, enabled, strict, groups, days, start, end })
+    Ok(Schedule { name, enabled, strict, mode, groups, days, start, end })
 }
 
 pub fn add_schedule(cfg: &mut Config, input: ScheduleInput) -> Res<()> {
@@ -301,6 +325,61 @@ pub fn remove_schedule(cfg: &mut Config, index: usize) -> Res<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------- allow list
+
+/// "C:\\Program Files\\Code\\Code.exe" or "code" -> "code.exe"
+pub fn normalize_exe(raw: &str) -> Res<String> {
+    let name = raw.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
+    let name = if name.ends_with(".exe") { name } else { format!("{name}.exe") };
+    let stem = &name[..name.len() - 4];
+    let valid = !stem.is_empty()
+        && stem.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ' | '(' | ')' | '+'));
+    if valid {
+        Ok(name)
+    } else {
+        Err(format!("Tên ứng dụng không hợp lệ: \"{raw}\""))
+    }
+}
+
+/// Adding to the allow list loosens "allow only" mode, so it is refused while locked.
+fn require_can_loosen_allow(cfg: &Config) -> Res<()> {
+    let now = Local::now();
+    if allow_mode(cfg, &now) && is_locked(cfg, &now) {
+        return Err("Đang ở chế độ chỉ cho phép nghiêm ngặt — không thể thêm vào danh sách lúc này.".into());
+    }
+    Ok(())
+}
+
+pub fn add_allowed_app(cfg: &mut Config, raw: &str) -> Res<String> {
+    let exe = normalize_exe(raw)?;
+    require_can_loosen_allow(cfg)?;
+    if !cfg.allow.apps.contains(&exe) {
+        cfg.allow.apps.push(exe.clone());
+    }
+    Ok(exe)
+}
+
+/// Removing only tightens, so it is always allowed.
+pub fn remove_allowed_app(cfg: &mut Config, exe: &str) -> Res<()> {
+    cfg.allow.apps.retain(|a| a != exe);
+    Ok(())
+}
+
+pub fn add_allowed_domain(cfg: &mut Config, raw: &str) -> Res<String> {
+    let d = normalize_domain(raw)?;
+    require_can_loosen_allow(cfg)?;
+    if cfg.allow.domains.contains(&d) {
+        return Err(format!("{d} đã có trong danh sách."));
+    }
+    cfg.allow.domains.push(d.clone());
+    Ok(d)
+}
+
+pub fn remove_allowed_domain(cfg: &mut Config, domain: &str) -> Res<()> {
+    cfg.allow.domains.retain(|d| d != domain);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +394,7 @@ mod tests {
             name: String::new(),
             enabled: true,
             strict: true,
+            mode: Mode::Block,
             groups: vec!["x".into()],
             days: days.to_vec(),
             start: start.into(),
@@ -379,6 +459,7 @@ mod tests {
             start: "09:00".into(),
             end: "10:00".into(),
             strict: true,
+            mode: Mode::Block,
         };
         assert!(update_schedule(&mut cfg, 0, edit.clone()).is_ok());
         assert_eq!(cfg.schedules[0].name, "Sửa");
@@ -407,6 +488,7 @@ mod tests {
             start: "09:00".into(),
             end: "10:00".into(),
             strict: true,
+            mode: Mode::Block,
         };
         // The running strict schedule is frozen...
         assert!(update_schedule(&mut cfg, 0, input.clone()).is_err());
@@ -423,11 +505,36 @@ mod tests {
     #[test]
     fn hard_session_cannot_stop() {
         let mut cfg = Config::default();
-        start_session(&mut cfg, vec!["Video".into()], 10.0, true).unwrap();
+        start_session(&mut cfg, vec!["Video".into()], 10.0, true, Mode::Block).unwrap();
         assert!(stop_session(&mut cfg).is_err());
         assert!(remove_group(&mut cfg, "Video").is_err());
         let mut soft = Config::default();
-        start_session(&mut soft, vec!["Video".into()], 10.0, false).unwrap();
+        start_session(&mut soft, vec!["Video".into()], 10.0, false, Mode::Block).unwrap();
         assert!(stop_session(&mut soft).is_ok());
+    }
+
+    #[test]
+    fn allow_mode_rules() {
+        let mut cfg = Config::default();
+        assert!(start_session(&mut cfg, vec![], 30.0, false, Mode::Allow).is_err(), "needs allowed apps");
+        add_allowed_app(&mut cfg, r"C:\Program Files\Microsoft VS Code\Code.exe").unwrap();
+        assert_eq!(cfg.allow.apps, vec!["code.exe".to_string()]);
+        start_session(&mut cfg, vec![], 30.0, true, Mode::Allow).unwrap();
+        let now = Local::now();
+        assert!(allow_mode(&cfg, &now));
+        // Allow mode does not push anything into the hosts file.
+        assert!(active_rules(&cfg, &now).0.is_empty());
+        // Strict: adding (loosening) is refused, removing (tightening) is fine.
+        assert!(add_allowed_app(&mut cfg, "chrome").is_err());
+        assert!(add_allowed_domain(&mut cfg, "github.com").is_err());
+        assert!(remove_allowed_app(&mut cfg, "code.exe").is_ok());
+    }
+
+    #[test]
+    fn normalizes_exe_names() {
+        assert_eq!(normalize_exe("Chrome").unwrap(), "chrome.exe");
+        assert_eq!(normalize_exe("\"C:/x/Notepad++.exe\"").unwrap(), "notepad++.exe");
+        assert!(normalize_exe("   ").is_err());
+        assert!(normalize_exe("a*b").is_err());
     }
 }
